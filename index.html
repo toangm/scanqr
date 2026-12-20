@@ -5,25 +5,38 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Quét QR Căn Cước</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.0.1/css/bootstrap.min.css">
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <!-- Bộ giải mã QR dự phòng (dùng khi trình duyệt không có BarcodeDetector, ví dụ iPhone) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
   <style>
     body { background-color: #f8f9fa; padding: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    #reader { 
-      width: 100%; 
-      background: #000; 
-      border-radius: 14px; 
+    /* Khung camera VUÔNG CỐ ĐỊNH: chiều cao = chiều rộng, không phụ thuộc tỉ lệ camera của máy */
+    #reader {
+      width: 100%;
+      height: 0;
+      padding-top: calc(100% - 6px); /* trừ 2 viền 3px để vuông tuyệt đối */
+      background: #000;
+      border-radius: 14px;
       border: 3px solid #0d6efd;
       box-shadow: 0 4px 12px rgba(13, 110, 253, 0.15);
       position: relative;
+      overflow: hidden;
     }
-    #reader video {
-      border-radius: 11px;
+    /* Hình camera lấp đầy khung vuông (cắt phần thừa 2 bên). Vùng giải mã được tính khớp đúng với phần hiển thị. */
+    #cam-video {
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%;
       object-fit: cover;
     }
-    #qr-shaded-region {
-      border-radius: 11px;
+    /* Ô ngắm vuông ở giữa, phần ngoài làm tối */
+    #scan-guide {
+      position: absolute; left: 50%; top: 50%;
+      width: 60%; height: 60%;
+      transform: translate(-50%, -50%);
+      border: 3px solid #22c55e;
+      border-radius: 12px;
+      box-shadow: 0 0 0 2000px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
     }
-    #reader__dashboard_section_csr span, #reader__dashboard_section_swaplink { display: none !important; }
     .result-container, #success-screen { background: #fff; padding: 20px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); display: none; }
     .btn-xl { padding: 14px; font-weight: bold; border-radius: 10px; }
     #error-msg { color: #dc3545; font-size: 13px; text-align: center; margin-top: 8px; display: none; background: #fff5f5; padding: 10px; border-radius: 8px; border: 1px solid #feb2b2; }
@@ -40,7 +53,10 @@
     <h4 id="main-title" class="text-center mb-3 text-primary fw-bold">QUÉT QRCODE (<span id="title-sheet"></span>)</h4>
     
     <div id="scanner-area">
-      <div id="reader"></div>
+      <div id="reader">
+        <video id="cam-video" playsinline muted autoplay></video>
+        <div id="scan-guide"></div>
+      </div>
       <div id="status-msg" class="text-center mt-2 small fw-bold text-primary">Đang mở Camera sau...</div>
       
       <!-- Thanh trượt Zoom cho QR CCCD mẫu cũ kích thước nhỏ -->
@@ -161,14 +177,13 @@
     // CẤU HÌNH: Dán link Web App Apps Script (kết thúc bằng /exec) vào đây
     // (giống link ở ô Z1 sheet SYS). Có thể ghi đè bằng tham số ?api=... trên link.
     // ==================================================================
-    const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbx2YiEMHCU3kXumAO3uaZGRDaQJ7ofDlxvvK_0cUvfr1YPMRTn5XCUf7IdKoxL0CEhIQA/exec";
+    const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbySOAnBQuPuf3Ulhe6PyPdVlU3og_0pZ5obPMs1wNFWUT6usrUkHAfpIsRvF_O5ynne3Q/exec";
 
     const urlParams = new URLSearchParams(window.location.search);
     const API_URL = (urlParams.get('api') || DEFAULT_API_URL).trim();
     const staffName = (urlParams.get('staff') || "Chưa định danh").trim();
     const targetSheet = (urlParams.get('sheet') || "TTKH").trim();
 
-    let html5QrCode = null;
     let allWardsData = [];
     let isTorchOn = false;
     let isScanningProcessing = false;
@@ -176,7 +191,16 @@
     // Gọi API Apps Script: GET lấy danh mục
     function apiGet(action) {
       return fetch(API_URL + '?action=' + encodeURIComponent(action), { method: 'GET', redirect: 'follow' })
-        .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+        .then(parseApiResponse);
+    }
+
+    // Apps Script trả HTML thay vì JSON = link /exec vẫn đang chạy code cũ (chưa deploy bản v9)
+    function parseApiResponse(r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text().then(t => {
+        try { return JSON.parse(t); }
+        catch (e) { throw new Error('API_NOT_V9'); }
+      });
     }
 
     // Gọi API Apps Script: POST lưu dữ liệu.
@@ -187,7 +211,7 @@
         redirect: 'follow',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(payload)
-      }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+      }).then(parseApiResponse);
     }
 
     function fillSelect(sel, placeholder, items) {
@@ -210,6 +234,11 @@
       }).catch(err => {
         console.error(err);
         document.getElementById('jobSelection').innerHTML = '<option value="">-- Lỗi tải danh mục (kiểm tra API_URL) --</option>';
+        if (String(err && err.message) === 'API_NOT_V9') {
+          alert('Link Apps Script (/exec) vẫn đang chạy code cũ.\nVào Apps Script -> Deploy -> Manage deployments -> sửa deployment -> Version: New version -> Deploy.');
+        } else {
+          alert('Không tải được danh mục từ Google Sheet:\n' + err);
+        }
       });
     }
 
@@ -226,14 +255,55 @@
       // Tải danh mục từ Google Sheet
       loadSysData();
 
-      html5QrCode = new Html5Qrcode("reader", { 
-        formatsToSupport: [ Html5QrcodeSupportedFormats.QR_CODE ],
-        useBarCodeDetectorIfSupported: true,
-        verbose: false
-      });
-
-      setTimeout(startScanner, 300);
+      // Mở camera ngay, không chờ
+      startScanner();
     });
+
+    // ==================================================================
+    // BỘ QUÉT QR TỰ VIẾT (thay html5-qrcode)
+    // - Khung hiển thị luôn vuông (CSS), camera lấy hình chữ nhật bình thường.
+    // - Chỉ giải mã đúng vùng ô ngắm ở giữa, cắt từ ảnh gốc độ phân giải cao
+    //   -> mã QR CCCD nhỏ vẫn rõ, ô ngắm luôn khớp vùng đọc.
+    // - Giải mã bằng BarcodeDetector có sẵn của máy (Android/Chrome, rất nhanh),
+    //   máy không có thì dùng jsQR (iPhone).
+    // ==================================================================
+    const GUIDE_RATIO = 0.60;   // ô ngắm = 60% cạnh khung (khớp CSS #scan-guide)
+    const DECODE_RATIO = 0.80;  // vùng giải mã rộng hơn ô ngắm một chút để dễ bắt mã
+    const SCAN_INTERVAL = 100;  // ms giữa 2 lần thử giải mã
+    const JSQR_MAX = 800;       // jsQR: thu nhỏ vùng cắt về tối đa 800px cho nhanh
+
+    let camStream = null;
+    let scanTimer = null;
+    let decodeBusy = false;
+    let barcodeDetector = null;
+    const decodeCanvas = document.createElement('canvas');
+    const decodeCtx = decodeCanvas.getContext('2d', { willReadFrequently: true });
+
+    function initBarcodeDetector() {
+      if (barcodeDetector !== null || !('BarcodeDetector' in window)) return Promise.resolve();
+      return BarcodeDetector.getSupportedFormats()
+        .then(f => { if (f.indexOf('qr_code') !== -1) barcodeDetector = new BarcodeDetector({ formats: ['qr_code'] }); })
+        .catch(() => {});
+    }
+
+    function getCameraStream() {
+      // Xin 1 lần với độ phân giải cao ("ideal" nên máy không đáp ứng được vẫn mở bình thường)
+      const tries = [
+        { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+        { audio: false, video: { facingMode: { ideal: "environment" } } },
+        { audio: false, video: true }
+      ];
+      let i = 0;
+      function next(lastErr) {
+        if (i >= tries.length) return Promise.reject(lastErr);
+        const c = tries[i++];
+        return navigator.mediaDevices.getUserMedia(c).catch(err => {
+          if (isPermissionError(err)) throw err; // bị từ chối quyền thì không thử tiếp
+          return next(err);
+        });
+      }
+      return next();
+    }
 
     function startScanner() {
       isScanningProcessing = false;
@@ -244,39 +314,73 @@
       document.getElementById('cam-tools').style.display = "none";
       document.getElementById('zoom-container').style.display = "none";
 
-      // Ô ngắm vuông gọn (~185px) giúp tập trung mật độ điểm ảnh cao vào QR CCCD nhỏ
-      const readerWidth = document.getElementById('reader').clientWidth || 300;
-      const boxSize = Math.min(185, Math.floor(readerWidth * 0.58));
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showCameraError("Trình duyệt không hỗ trợ camera. Hãy mở bằng Chrome hoặc Safari (link phải là https://).");
+        return;
+      }
 
-      // KHÔNG truyền videoConstraints (min: 1280) trực tiếp vào start() để tránh NotAllowedError trong iframe
-      const qrConfig = { 
-        fps: 15,
-        qrbox: { width: boxSize, height: boxSize },
-        aspectRatio: 1.0,
-        disableFlip: true
-      };
-      
-      // Bước 1: Mở Camera sau chuẩn
-      html5QrCode.start({ facingMode: "environment" }, qrConfig, onScanSuccess)
-      .then(() => {
-        onCameraStarted();
-      })
-      .catch(err => {
-        // Bị từ chối quyền thì thử lại camera khác cũng vô ích -> báo hướng dẫn luôn
-        if (isPermissionError(err)) { showCameraError(err); return; }
+      stopCamera();
+      const video = document.getElementById('cam-video');
 
-        // Bước 2: Fallback an toàn bằng danh sách camera
-        Html5Qrcode.getCameras().then(devices => {
-          if (devices && devices.length > 0) {
-            let camId = devices[devices.length - 1].id;
-            html5QrCode.start(camId, qrConfig, onScanSuccess)
-              .then(() => onCameraStarted())
-              .catch(err2 => showCameraError(err2));
-          } else {
-            showCameraError(err);
-          }
-        }).catch(err3 => showCameraError(err3));
-      });
+      Promise.all([getCameraStream(), initBarcodeDetector()])
+        .then(([stream]) => {
+          camStream = stream;
+          video.srcObject = stream;
+          return video.play().catch(() => {});
+        })
+        .then(() => {
+          onCameraStarted();
+          scanTimer = setInterval(scanFrame, SCAN_INTERVAL);
+        })
+        .catch(err => showCameraError(err));
+    }
+
+    function stopCamera() {
+      if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+      if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+      const video = document.getElementById('cam-video');
+      if (video) video.srcObject = null;
+      decodeBusy = false;
+    }
+
+    function scanFrame() {
+      if (decodeBusy || isScanningProcessing) return;
+      const video = document.getElementById('cam-video');
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (!vw || !vh || video.readyState < 2) return;
+
+      // Khung vuông hiển thị (object-fit: cover) = hình vuông giữa ảnh gốc, cạnh = min(vw, vh).
+      // Vùng giải mã = DECODE_RATIO của hình vuông đó, đặt chính giữa -> khớp ô ngắm.
+      const side = Math.floor(Math.min(vw, vh) * DECODE_RATIO);
+      const sx = Math.floor((vw - side) / 2);
+      const sy = Math.floor((vh - side) / 2);
+
+      decodeBusy = true;
+      try {
+        if (barcodeDetector) {
+          decodeCanvas.width = side; decodeCanvas.height = side;
+          decodeCtx.drawImage(video, sx, sy, side, side, 0, 0, side, side);
+          barcodeDetector.detect(decodeCanvas)
+            .then(codes => { if (codes && codes.length) handleDecoded(codes[0].rawValue); })
+            .catch(() => {})
+            .then(() => { decodeBusy = false; });
+          return;
+        }
+        if (typeof jsQR === 'function') {
+          const out = Math.min(side, JSQR_MAX);
+          decodeCanvas.width = out; decodeCanvas.height = out;
+          decodeCtx.drawImage(video, sx, sy, side, side, 0, 0, out, out);
+          const img = decodeCtx.getImageData(0, 0, out, out);
+          const code = jsQR(img.data, out, out, { inversionAttempts: "dontInvert" });
+          if (code && code.data) handleDecoded(code.data);
+        }
+      } catch (e) {}
+      decodeBusy = false;
+    }
+
+    function handleDecoded(text) {
+      if (!text || isScanningProcessing) return;
+      onScanSuccess(text);
     }
 
     function showCameraError(err) {
@@ -310,12 +414,7 @@
           const videoElem = document.querySelector("#reader video");
           if (videoElem && videoElem.srcObject) {
             const track = videoElem.srcObject.getVideoTracks()[0];
-            
-            // Nâng độ phân giải lên FullHD/HD SAU KHI camera đã mở thành công (an toàn tuyệt đối)
-            track.applyConstraints({
-              width: { ideal: 1920 },
-              height: { ideal: 1080 }
-            }).catch(() => {});
+            // (Đã bỏ việc đổi độ phân giải 1920x1080 ở đây: nó làm khung vuông bị kéo thành chữ nhật)
 
             const capabilities = track.getCapabilities ? track.getCapabilities() : {};
             const advancedConstraints = [];
@@ -452,11 +551,13 @@
       if (isScanningProcessing) return;
       
       const parts = decodedText.split('|');
-      if (parts.length >= 6) {
+      // QR CCCD: CCCD|CMND cũ|Họ tên|Ngày sinh|Giới tính|Địa chỉ|Ngày cấp  (7 phần)
+      if (parts.length >= 7) {
         isScanningProcessing = true;
         if (navigator.vibrate) navigator.vibrate(100);
 
-        html5QrCode.stop().then(() => {
+        stopCamera();
+        try {
           document.getElementById('scanner-area').style.display = 'none';
           document.getElementById('result').style.display = 'block';
 
@@ -475,9 +576,12 @@
           document.getElementById('expiryDate_hidden').value = tinhNgayHetHan(parts[0], rawDob, rawIssue);
           
           document.getElementById('phone').focus();
-        }).catch(() => {
-          isScanningProcessing = false;
-        });
+        } catch (e) {
+          alert("Không đọc được dữ liệu trên mã QR, vui lòng quét lại!");
+          document.getElementById('result').style.display = 'none';
+          document.getElementById('scanner-area').style.display = 'block';
+          startScanner();
+        }
       }
     }
 
