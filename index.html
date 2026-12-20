@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Quét QR Căn Cước</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.0.1/css/bootstrap.min.css">
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    body { background-color: #f8f9fa; padding: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    #reader { 
+      width: 100%; 
+      background: #000; 
+      border-radius: 14px; 
+      border: 3px solid #0d6efd;
+      box-shadow: 0 4px 12px rgba(13, 110, 253, 0.15);
+      position: relative;
+    }
+    #reader video {
+      border-radius: 11px;
+      object-fit: cover;
+    }
+    #qr-shaded-region {
+      border-radius: 11px;
+    }
+    #reader__dashboard_section_csr span, #reader__dashboard_section_swaplink { display: none !important; }
+    .result-container, #success-screen { background: #fff; padding: 20px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); display: none; }
+    .btn-xl { padding: 14px; font-weight: bold; border-radius: 10px; }
+    #error-msg { color: #dc3545; font-size: 13px; text-align: center; margin-top: 8px; display: none; background: #fff5f5; padding: 10px; border-radius: 8px; border: 1px solid #feb2b2; }
+    .checkbox-group { background: #f1f8ff; padding: 14px; border-radius: 10px; border: 1px solid #cce5ff; margin-bottom: 15px;}
+    .form-check-label { font-size: 0.95rem; font-weight: 500; color: #004085;}
+    .section-box { background: #f8f9fa; padding: 12px; border-radius: 10px; border: 1px solid #dee2e6; margin-bottom: 15px; }
+    .camera-controls { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .zoom-box { display: none; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; background: #fff; padding: 6px 12px; border-radius: 20px; border: 1px solid #dee2e6; }
+  </style>
+</head>
+<body>
+
+  <div class="container" style="max-width: 500px;">
+    <h4 id="main-title" class="text-center mb-3 text-primary fw-bold">QUÉT QRCODE (<span id="title-sheet"></span>)</h4>
+    
+    <div id="scanner-area">
+      <div id="reader"></div>
+      <div id="status-msg" class="text-center mt-2 small fw-bold text-primary">Đang mở Camera sau...</div>
+      
+      <!-- Thanh trượt Zoom cho QR CCCD mẫu cũ kích thước nhỏ -->
+      <div class="zoom-box" id="zoom-container">
+        <span class="small fw-bold text-muted">🔍 Zoom:</span>
+        <input type="range" id="zoom-slider" min="1" max="3" step="0.1" value="1.8" style="width: 140px;" oninput="changeCameraZoom(this.value)">
+        <span id="zoom-val" class="small fw-bold text-primary">1.8x</span>
+      </div>
+
+      <div class="camera-controls" id="cam-tools" style="display:none;">
+        <button type="button" id="btn-torch" onclick="toggleTorch()" class="btn btn-sm btn-outline-warning" style="display:none;">🔦 Đèn Flash</button>
+        <button type="button" onclick="triggerRefocus()" class="btn btn-sm btn-outline-secondary">🎯 Lấy nét lại</button>
+      </div>
+
+      <div id="error-msg"></div>
+      <div id="retry-btn" class="text-center mt-2" style="display:none;">
+        <button onclick="startScanner()" class="btn btn-sm btn-primary">Thử kết nối lại</button>
+      </div>
+    </div>
+
+    <div id="result" class="result-container mt-2">
+      <div class="mb-3">
+        <label class="fw-bold">Họ và tên</label>
+        <input type="text" id="fullName" class="form-control fw-bold" readonly>
+      </div>
+
+      <div class="mb-3">
+        <label class="fw-bold text-danger">Số điện thoại (10 số) *</label>
+        <input type="tel" id="phone" class="form-control form-control-lg border-danger" placeholder="09xxxxxxxx" maxlength="10">
+      </div>
+
+      <div class="mb-3">
+        <label class="fw-bold">Email</label>
+        <input type="email" id="email" class="form-control" placeholder="example@gmail.com">
+      </div>
+      
+      <div class="mb-3">
+        <label class="fw-bold small">Loại khách hàng</label>
+        <select id="customerType" class="form-select">
+          <option value="Cá nhân">Cá nhân</option>
+          <option value="Hộ KD">Hộ KD</option>
+          <option value="Doanh nghiệp">Doanh nghiệp</option>
+        </select>         
+      </div>
+
+      <div class="mb-3">
+        <label class="fw-bold small">Nghề nghiệp</label>
+        <select id="jobSelection" class="form-select">
+          <option value="">-- Đang tải nghề nghiệp... --</option>
+        </select>
+      </div>
+
+      <!-- ĐỊA CHỈ HIỆN TẠI -->
+      <div class="section-box">
+        <label class="fw-bold text-dark small mb-2">Địa chỉ hiện tại / liên hệ:</label>
+        <div class="mb-2">
+          <select id="provinceSelect" class="form-select" onchange="filterWards()">
+            <option value="">-- Chọn Tỉnh/Thành phố --</option>
+          </select>
+        </div>
+        <div class="mb-2">
+          <select id="wardSelect" class="form-select" disabled>
+            <option value="">-- Chọn Xã/Phường --</option>
+          </select>
+        </div>
+        <div>
+          <input type="text" id="detailAddress" class="form-control" placeholder="Số nhà, ngõ, đường, thôn/tổ...">
+        </div>
+      </div>
+
+      <!-- NHÓM CHECKBOX DỊCH VỤ -->
+      <div class="checkbox-group">
+        <label class="fw-bold text-primary mb-2">Đăng ký dịch vụ:</label>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="chkAcc" checked>
+          <label class="form-check-label" for="chkAcc">Đăng ký TKTT</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="chkThe" checked>
+          <label class="form-check-label" for="chkThe">Phát hành thẻ ghi nợ</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="chkAgribankPlus" checked>
+          <label class="form-check-label" for="chkAgribankPlus">Đăng ký AgribankPlus</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="chkSMS">
+          <label class="form-check-label" for="chkSMS">Đăng ký SMS</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="chkABIC">
+          <label class="form-check-label" for="chkABIC">Bảo hiểm ABIC*</label>
+        </div>
+      </div>
+
+      <input type="hidden" id="cccd_hidden"><input type="hidden" id="oldId_hidden">
+      <input type="hidden" id="dob_hidden"><input type="hidden" id="gender_hidden">
+      <input type="hidden" id="address_hidden"><input type="hidden" id="issueDate_hidden">
+      
+      <div class="mb-3">
+        <label class="fw-bold text-primary small">Ngày hết hạn dự kiến</label>
+        <input type="text" id="expiryDate_hidden" class="form-control fw-bold text-primary" readonly>
+      </div>
+      
+      <button onclick="submitData()" id="btnSubmit" class="btn btn-primary w-100 btn-xl shadow">XÁC NHẬN LƯU</button>
+    </div>
+
+    <div id="success-screen" class="text-center mt-5">
+      <div style="font-size: 50px; color: green;">✔</div>
+      <h3 class="text-success fw-bold">Đã Lưu</h3>
+      <p class="text-muted">Nhóm: <b id="success-sheet"></b> | Cán bộ: <b id="success-staff"></b></p>
+      <button onclick="continueScan()" class="btn btn-success w-100 btn-xl shadow">TIẾP TỤC QUÉT MỚI</button>
+    </div>
+  </div>
+
+  <script>
+    // ==================================================================
+    // CẤU HÌNH: Dán link Web App Apps Script (kết thúc bằng /exec) vào đây
+    // (giống link ở ô Z1 sheet SYS). Có thể ghi đè bằng tham số ?api=... trên link.
+    // ==================================================================
+    const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbx2YiEMHCU3kXumAO3uaZGRDaQJ7ofDlxvvK_0cUvfr1YPMRTn5XCUf7IdKoxL0CEhIQA/exec";
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const API_URL = (urlParams.get('api') || DEFAULT_API_URL).trim();
+    const staffName = (urlParams.get('staff') || "Chưa định danh").trim();
+    const targetSheet = (urlParams.get('sheet') || "TTKH").trim();
+
+    let html5QrCode = null;
+    let allWardsData = [];
+    let isTorchOn = false;
+    let isScanningProcessing = false;
+
+    // Gọi API Apps Script: GET lấy danh mục
+    function apiGet(action) {
+      return fetch(API_URL + '?action=' + encodeURIComponent(action), { method: 'GET', redirect: 'follow' })
+        .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    }
+
+    // Gọi API Apps Script: POST lưu dữ liệu.
+    // Content-Type text/plain để trình duyệt không gửi preflight (Apps Script không hỗ trợ OPTIONS).
+    function apiPost(payload) {
+      return fetch(API_URL, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    }
+
+    function fillSelect(sel, placeholder, items) {
+      sel.innerHTML = '';
+      sel.appendChild(new Option(placeholder, ''));
+      items.forEach(it => sel.appendChild(new Option(it.text, it.value)));
+    }
+
+    function loadSysData() {
+      apiGet('sysdata').then(data => {
+        if (!data) return;
+        if (data.error) { console.error(data.error); alert('Lỗi tải danh mục: ' + data.error); return; }
+
+        fillSelect(document.getElementById('jobSelection'), '-- Chọn nghề nghiệp --',
+          (data.jobs || []).map(j => ({ text: j, value: j })));
+        fillSelect(document.getElementById('provinceSelect'), '-- Chọn Tỉnh/Thành phố --',
+          (data.provinces || []).map(p => ({ text: p.name, value: p.code })));
+
+        allWardsData = data.wards || [];
+      }).catch(err => {
+        console.error(err);
+        document.getElementById('jobSelection').innerHTML = '<option value="">-- Lỗi tải danh mục (kiểm tra API_URL) --</option>';
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', function() {
+      document.title = 'Quét QR Căn Cước - ' + targetSheet;
+      document.getElementById('title-sheet').textContent = targetSheet;
+      document.getElementById('success-sheet').textContent = targetSheet;
+      document.getElementById('success-staff').textContent = staffName;
+
+      if (API_URL.indexOf('DAN_ID_DEPLOY_VAO_DAY') !== -1) {
+        alert('Chưa cấu hình DEFAULT_API_URL trong file index.html!');
+      }
+
+      // Tải danh mục từ Google Sheet
+      loadSysData();
+
+      html5QrCode = new Html5Qrcode("reader", { 
+        formatsToSupport: [ Html5QrcodeSupportedFormats.QR_CODE ],
+        useBarCodeDetectorIfSupported: true,
+        verbose: false
+      });
+
+      setTimeout(startScanner, 300);
+    });
+
+    function startScanner() {
+      isScanningProcessing = false;
+      isTorchOn = false;
+      document.getElementById('status-msg').innerText = "Đang mở Camera sau...";
+      document.getElementById('error-msg').style.display = "none";
+      document.getElementById('retry-btn').style.display = "none";
+      document.getElementById('cam-tools').style.display = "none";
+      document.getElementById('zoom-container').style.display = "none";
+
+      // Ô ngắm vuông gọn (~185px) giúp tập trung mật độ điểm ảnh cao vào QR CCCD nhỏ
+      const readerWidth = document.getElementById('reader').clientWidth || 300;
+      const boxSize = Math.min(185, Math.floor(readerWidth * 0.58));
+
+      // KHÔNG truyền videoConstraints (min: 1280) trực tiếp vào start() để tránh NotAllowedError trong iframe
+      const qrConfig = { 
+        fps: 15,
+        qrbox: { width: boxSize, height: boxSize },
+        aspectRatio: 1.0,
+        disableFlip: true
+      };
+      
+      // Bước 1: Mở Camera sau chuẩn
+      html5QrCode.start({ facingMode: "environment" }, qrConfig, onScanSuccess)
+      .then(() => {
+        onCameraStarted();
+      })
+      .catch(err => {
+        // Bị từ chối quyền thì thử lại camera khác cũng vô ích -> báo hướng dẫn luôn
+        if (isPermissionError(err)) { showCameraError(err); return; }
+
+        // Bước 2: Fallback an toàn bằng danh sách camera
+        Html5Qrcode.getCameras().then(devices => {
+          if (devices && devices.length > 0) {
+            let camId = devices[devices.length - 1].id;
+            html5QrCode.start(camId, qrConfig, onScanSuccess)
+              .then(() => onCameraStarted())
+              .catch(err2 => showCameraError(err2));
+          } else {
+            showCameraError(err);
+          }
+        }).catch(err3 => showCameraError(err3));
+      });
+    }
+
+    function showCameraError(err) {
+      document.getElementById('status-msg').innerText = "Không thể mở Camera!";
+      document.getElementById('error-msg').style.display = "block";
+      document.getElementById('retry-btn').style.display = "block";
+      let msg = "Lỗi: " + err;
+      if (isPermissionError(err)) {
+        msg += "\n\nCách khắc phục:\n" +
+          "• Bấm biểu tượng ổ khóa / ⓘ cạnh thanh địa chỉ → Quyền truy cập → Cho phép Camera, rồi tải lại trang.\n" +
+          "• Nếu đang mở link trong Zalo/Facebook/Messenger: bấm ⋮ hoặc ··· → \"Mở bằng trình duyệt\" (Chrome/Safari).\n" +
+          "• iPhone: Cài đặt → Safari → Camera → Hỏi hoặc Cho phép.";
+      }
+      document.getElementById('error-msg').innerText = msg;
+    }
+
+    function isPermissionError(err) {
+      const s = String((err && (err.name || err.message)) || err);
+      return /NotAllowedError|Permission denied|not allowed/i.test(s);
+    }
+
+    function onCameraStarted() {
+      document.getElementById('status-msg').innerText = "Đặt thẻ cách camera 15-20cm, đưa mã QR vào ô vuông";
+      document.getElementById('cam-tools').style.display = "flex";
+      applyCameraFocusAndCapabilities();
+    }
+
+    function applyCameraFocusAndCapabilities() {
+      setTimeout(() => {
+        try {
+          const videoElem = document.querySelector("#reader video");
+          if (videoElem && videoElem.srcObject) {
+            const track = videoElem.srcObject.getVideoTracks()[0];
+            
+            // Nâng độ phân giải lên FullHD/HD SAU KHI camera đã mở thành công (an toàn tuyệt đối)
+            track.applyConstraints({
+              width: { ideal: 1920 },
+              height: { ideal: 1080 }
+            }).catch(() => {});
+
+            const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+            const advancedConstraints = [];
+
+            if (capabilities.focusMode && capabilities.focusMode.includes("continuous")) {
+              advancedConstraints.push({ focusMode: "continuous" });
+            }
+
+            if (capabilities.zoom) {
+              const zoomContainer = document.getElementById('zoom-container');
+              const zoomSlider = document.getElementById('zoom-slider');
+              const minZ = capabilities.zoom.min || 1;
+              const maxZ = Math.min(capabilities.zoom.max || 3, 4);
+              const defaultZ = Math.min(1.8, maxZ);
+
+              zoomSlider.min = minZ;
+              zoomSlider.max = maxZ;
+              zoomSlider.step = capabilities.zoom.step || 0.1;
+              zoomSlider.value = defaultZ;
+              document.getElementById('zoom-val').innerText = defaultZ.toFixed(1) + "x";
+              zoomContainer.style.display = "flex";
+
+              advancedConstraints.push({ zoom: defaultZ });
+            }
+
+            if (advancedConstraints.length > 0) {
+              track.applyConstraints({ advanced: advancedConstraints }).catch(() => {});
+            }
+
+            const btnTorch = document.getElementById('btn-torch');
+            if (capabilities.torch) {
+              btnTorch.style.display = "inline-block";
+              btnTorch.innerText = "🔦 Đèn Flash";
+            } else {
+              btnTorch.style.display = "none";
+            }
+          }
+        } catch (e) {}
+      }, 450);
+    }
+
+    function changeCameraZoom(val) {
+      try {
+        const z = parseFloat(val);
+        document.getElementById('zoom-val').innerText = z.toFixed(1) + "x";
+        const videoElem = document.querySelector("#reader video");
+        const track = videoElem.srcObject.getVideoTracks()[0];
+        track.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+      } catch (e) {}
+    }
+
+    function toggleTorch() {
+      try {
+        const videoElem = document.querySelector("#reader video");
+        const track = videoElem.srcObject.getVideoTracks()[0];
+        isTorchOn = !isTorchOn;
+        track.applyConstraints({ advanced: [{ torch: isTorchOn }] });
+        document.getElementById('btn-torch').innerText = isTorchOn ? "🔦 Tắt Flash" : "🔦 Đèn Flash";
+      } catch (e) {}
+    }
+
+    function triggerRefocus() {
+      try {
+        const videoElem = document.querySelector("#reader video");
+        const track = videoElem.srcObject.getVideoTracks()[0];
+        const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+        
+        if (capabilities.focusMode && capabilities.focusMode.includes("manual")) {
+          track.applyConstraints({ advanced: [{ focusMode: "manual" }] })
+            .then(() => {
+              setTimeout(() => {
+                track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+              }, 250);
+            }).catch(() => {});
+        } else {
+          track.applyConstraints({ advanced: [{ focusMode: "single-shot" }] })
+            .then(() => {
+              setTimeout(() => {
+                track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+              }, 250);
+            }).catch(() => {});
+        }
+      } catch (e) {}
+    }
+
+    function filterWards() {
+      const selectedProvCode = document.getElementById('provinceSelect').value;
+      const wardSel = document.getElementById('wardSelect');
+
+      if (!selectedProvCode) {
+        wardSel.innerHTML = '<option value="">-- Chọn Xã/Phường --</option>';
+        wardSel.disabled = true;
+        return;
+      }
+
+      const filtered = allWardsData.filter(w => w.provinceCode === selectedProvCode);
+      fillSelect(wardSel, '-- Chọn Xã/Phường --', filtered.map(w => ({ text: w.wardName, value: w.wardName })));
+      wardSel.disabled = false;
+    }
+
+    function tinhNgayHetHan(cccd, rawDob, rawIssue) {
+      if (cccd.length === 9) {
+        let d = rawIssue.substring(0,2), m = rawIssue.substring(2,4), y = parseInt(rawIssue.substring(4,8)) + 15;
+        return d + '/' + m + '/' + y;
+      }
+      let d = parseInt(rawDob.substring(0,2)), m = parseInt(rawDob.substring(2,4)) - 1, y = parseInt(rawDob.substring(4,8));
+      let id = parseInt(rawIssue.substring(0,2)), im = parseInt(rawIssue.substring(2,4)) - 1, iy = parseInt(rawIssue.substring(4,8));
+      let issueDate = new Date(iy, im, id);
+      
+      let m14 = new Date(y + 14, m, d), m25 = new Date(y + 25, m, d), m40 = new Date(y + 40, m, d), m60 = new Date(y + 60, m, d);
+      let m14_2 = new Date(y + 12, m, d), m25_2 = new Date(y + 23, m, d), m40_2 = new Date(y + 38, m, d), m60_2 = new Date(y + 58, m, d);
+
+      function formatD(dateObj) {
+        let dd = String(dateObj.getDate()).padStart(2, '0');
+        let mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+        return dd + '/' + mm + '/' + dateObj.getFullYear();
+      }
+
+      if (issueDate < m14_2) return formatD(m14);
+      if (issueDate < m25_2) return formatD(m25);
+      if (issueDate < m40_2) return formatD(m40);
+      if (issueDate < m60_2) return formatD(m60);
+      return "Không thời hạn";
+    }
+
+    function cleanAddress(rawStr) {
+      return rawStr.split(',')
+                   .map(item => item.trim())
+                   .filter(item => item.length > 0)
+                   .join(', ');
+    }
+
+    function onScanSuccess(decodedText) {
+      if (isScanningProcessing) return;
+      
+      const parts = decodedText.split('|');
+      if (parts.length >= 6) {
+        isScanningProcessing = true;
+        if (navigator.vibrate) navigator.vibrate(100);
+
+        html5QrCode.stop().then(() => {
+          document.getElementById('scanner-area').style.display = 'none';
+          document.getElementById('result').style.display = 'block';
+
+          const rawDob = parts[3]; 
+          const rawIssue = parts[6]; 
+          const dob = rawDob.substring(0,2)+'/'+rawDob.substring(2,4)+'/'+rawDob.substring(4,8);
+          const issue = rawIssue.substring(0,2)+'/'+rawIssue.substring(2,4)+'/'+rawIssue.substring(4,8);
+
+          document.getElementById('fullName').value = parts[2];
+          document.getElementById('cccd_hidden').value = parts[0];
+          document.getElementById('oldId_hidden').value = parts[1] || "";
+          document.getElementById('dob_hidden').value = dob;
+          document.getElementById('gender_hidden').value = parts[4];
+          document.getElementById('address_hidden').value = cleanAddress(parts[5]);
+          document.getElementById('issueDate_hidden').value = issue;
+          document.getElementById('expiryDate_hidden').value = tinhNgayHetHan(parts[0], rawDob, rawIssue);
+          
+          document.getElementById('phone').focus();
+        }).catch(() => {
+          isScanningProcessing = false;
+        });
+      }
+    }
+
+    function submitData() {
+      const phone = document.getElementById('phone').value.trim();
+      if (!/^0(3|5|7|8|9)[0-9]{8}$/.test(phone)) { 
+        alert("Số điện thoại không đúng định dạng (10 số)!"); 
+        document.getElementById('phone').focus();
+        return; 
+      }
+
+      const email = document.getElementById('email').value.trim();
+      if (email !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        alert("Định dạng Email không hợp lệ!");
+        document.getElementById('email').focus();
+        return;
+      }
+      
+      const btn = document.getElementById('btnSubmit');
+      btn.disabled = true; btn.innerText = "Đang lưu...";
+
+      const provSel = document.getElementById('provinceSelect');
+      const provinceName = provSel.selectedIndex > 0 ? provSel.options[provSel.selectedIndex].text : "";
+
+      const data = {
+        targetSheet: targetSheet,
+        cccd: document.getElementById('cccd_hidden').value,
+        oldId: document.getElementById('oldId_hidden').value,
+        fullName: document.getElementById('fullName').value,
+        dob: document.getElementById('dob_hidden').value,
+        gender: document.getElementById('gender_hidden').value,
+        address: document.getElementById('address_hidden').value,
+        issueDate: document.getElementById('issueDate_hidden').value,
+        expiryDate: document.getElementById('expiryDate_hidden').value,
+        phone: phone,
+        email: email,
+        customerType: document.getElementById('customerType').value,
+        job: document.getElementById('jobSelection').value,
+        detailAddress: document.getElementById('detailAddress').value.trim(),
+        ward: document.getElementById('wardSelect').value,
+        province: provinceName,       
+        chkAcc: document.getElementById('chkAcc').checked ? "Y" : "",
+        chkThe: document.getElementById('chkThe').checked ? "Y" : "",
+        chkAgribankPlus: document.getElementById('chkAgribankPlus').checked ? "Y" : "",
+        chkSMS: document.getElementById('chkSMS').checked ? "Y" : "",
+        chkABIC: document.getElementById('chkABIC').checked ? "1" : "0",
+        deviceInfo: detectDevice(),
+        staffName: staffName
+      };
+
+      apiPost({ action: 'save', data: data }).then(resp => {
+        const res = resp && resp.result;
+        if (res === "OK") {
+          document.getElementById('result').style.display = 'none';
+          document.getElementById('main-title').style.display = 'none';
+          document.getElementById('success-screen').style.display = 'block';
+        } else {
+          alert(res || "Lỗi không xác định khi lưu!");
+          btn.disabled = false; btn.innerText = "XÁC NHẬN LƯU";
+        }
+      }).catch(err => {
+        alert("Không kết nối được máy chủ, vui lòng thử lại!\n" + err);
+        btn.disabled = false; btn.innerText = "XÁC NHẬN LƯU";
+      });
+    }
+
+    function detectDevice() {
+      const ua = navigator.userAgent;
+      if (/android/i.test(ua)) return "Android";
+      if (/iPad|iPhone|iPod/.test(ua)) return "iOS";
+      if (/Windows/i.test(ua)) return "Windows PC";
+      return "Khác";
+    }
+
+    function continueScan() {
+      document.getElementById('success-screen').style.display = 'none';
+      document.getElementById('main-title').style.display = 'block';
+      document.getElementById('scanner-area').style.display = 'block';
+      
+      document.getElementById('phone').value = '';
+      document.getElementById('email').value = '';
+      document.getElementById('jobSelection').value = '';
+      document.getElementById('provinceSelect').value = '';
+      document.getElementById('wardSelect').innerHTML = '<option value="">-- Chọn Xã/Phường --</option>';
+      document.getElementById('wardSelect').disabled = true;
+      document.getElementById('detailAddress').value = '';
+      
+      document.getElementById('chkAcc').checked = true;
+      document.getElementById('chkThe').checked = true;
+      document.getElementById('chkAgribankPlus').checked = true;
+      document.getElementById('chkSMS').checked = false;      
+      document.getElementById('chkABIC').checked = false;
+      
+      document.getElementById('btnSubmit').disabled = false;
+      document.getElementById('btnSubmit').innerText = "XÁC NHẬN LƯU";
+      startScanner();
+    }
+  </script>
+</body>
+</html>
